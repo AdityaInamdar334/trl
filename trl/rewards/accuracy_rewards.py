@@ -92,10 +92,14 @@ class _Grader:
         self._lines = queue.Queue()
 
         def read_results(stdout, lines):
-            # Libraries may print to stdout, so only the lines starting with "GRADE " are results
-            for line in stdout:
-                if line.startswith("GRADE "):
-                    lines.put(line.removeprefix("GRADE "))
+            # Libraries may print to stdout, so only the lines starting with "GRADE " are results.
+            # Send a None sentinel on EOF so `grade()` returns immediately if the worker crashes mid-call.
+            try:
+                for line in stdout:
+                    if line.startswith("GRADE "):
+                        lines.put(line.removeprefix("GRADE "))
+            finally:
+                lines.put(None)
 
         threading.Thread(target=read_results, args=(self._process.stdout, self._lines), daemon=True).start()
 
@@ -115,6 +119,15 @@ class _Grader:
                     GRADE_TIMEOUT,
                 )
                 return 0.0, "[timeout]", "[timeout]"
+            if line is None:
+                returncode = self._process.wait()
+                self._process = None
+                logging.getLogger(__name__).warning(
+                    "Grading process exited unexpectedly (code %s), so the answer scores 0 and the process will be "
+                    "restarted.",
+                    returncode,
+                )
+                return 0.0, "[crashed]", "[crashed]"
         output = json.loads(line)
         if "error" in output:
             raise RuntimeError(f"Grading failed: {output['error']}")

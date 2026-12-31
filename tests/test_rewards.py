@@ -273,6 +273,26 @@ class TestAccuracyReward:
         accuracy_rewards._grader._process.wait()
         assert accuracy_reward(completions, solutions) == [1.0]
 
+    def test_grader_returns_immediately_when_process_crashes_mid_call(self, monkeypatch):
+        """If the grading process dies while grading, return immediately instead of waiting for GRADE_TIMEOUT."""
+        import time
+
+        from trl.rewards import accuracy_rewards
+
+        monkeypatch.setattr(accuracy_rewards, "GRADE_TIMEOUT", 10)
+        grader = accuracy_rewards._Grader()
+        grader._start()
+        # Kill without wait() so poll() may still be None and the crash happens after writing to stdin
+        grader._process.kill()
+        t0 = time.monotonic()
+        reward, gold_str, answer_str = grader.grade("1", "1")
+        elapsed = time.monotonic() - t0
+        assert reward == 0.0
+        assert gold_str == "[crashed]"
+        assert answer_str == "[crashed]"
+        assert elapsed < 2.0, f"grade() waited {elapsed:.2f}s instead of failing fast on EOF"
+        assert grader._process is None
+
 
 class TestReasoningAccuracyReward:
     @require_math_latex
